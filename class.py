@@ -10,6 +10,8 @@ import asyncio
 import os
 from dotenv import load_dotenv
 import json
+#web из aiohttp для хостинга
+from aiohttp import web
 
 load_dotenv()
 
@@ -123,5 +125,21 @@ async def main():
     await dp.start_polling(bot)
 
 
+#Для хостинга
+async def health_check(request):
+    return web.Response(text="Bot is running!")
+
+
+async def start_web_server():
+    app = web.Application()
+    app.router.add_get('/health', health_check)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, '0.0.0.0', 8080)
+    await site.start()
+
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    loop = asyncio.get_event_loop()
+    loop.create_task(start_web_server())
+    loop.run_until_complete(main())
