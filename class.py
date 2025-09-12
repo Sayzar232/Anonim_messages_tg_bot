@@ -19,22 +19,28 @@ logging.basicConfig(level=logging.INFO)
 bot = Bot(token=os.getenv("TOKEN"))
 dp = Dispatcher()
 
-builder = InlineKeyboardBuilder()
+# Переносим инициализацию persons в отдельную функцию
+def get_persons():
+    persons_str = os.getenv("PERSONS")
+    if persons_str:
+        return json.loads(persons_str)
+    return {}
 
-persons_str = os.getenv("PERSONS")
-if persons_str:
-    persons = json.loads(persons_str)
-
-for i in persons.keys():
-    builder.button(text=i.capitalize(), callback_data=i)
-
-builder.adjust(3)
+# Функция для создания клавиатуры
+def create_keyboard():
+    persons = get_persons()
+    builder = InlineKeyboardBuilder()
+    
+    for i in persons.keys():
+        builder.button(text=i.capitalize(), callback_data=i)
+    
+    builder.adjust(3)
+    return builder.as_markup()
 
 # Определяем состояния
 class Form(StatesGroup):
     waiting_for_recipient = State()  # Ожидаем выбора получателя
     waiting_for_message = State()    # Ожидаем сообщение для отправки
-
 
 @dp.message(CommandStart())
 async def start_cmd(message: types.Message, state: FSMContext):
@@ -42,30 +48,38 @@ async def start_cmd(message: types.Message, state: FSMContext):
     await message.answer(
         "Привет! этот бот может анонимно отправлять сообщения и фото\n\n"
         "Выбери кому ты хочешь отправить сообщение👇", 
-        reply_markup=builder.as_markup()
+        reply_markup=create_keyboard()
     )
-
 
 @dp.callback_query(Form.waiting_for_recipient)
 async def handle_callbacks(callback: CallbackQuery, state: FSMContext):
-    data = callback.data
-    
-    # Сохраняем выбранного пользователя в состоянии
-    await state.update_data(recipient=data)
-    await state.set_state(Form.waiting_for_message)
-    
-    await callback.message.answer("Отправьте сообщение")
-    await callback.answer()
-
+    try:
+        data = callback.data
+        persons = get_persons()
+        
+        if data not in persons:
+            await callback.answer("Ошибка: получатель не найден")
+            return
+        
+        # Сохраняем выбранного пользователя в состоянии
+        await state.update_data(recipient=data)
+        await state.set_state(Form.waiting_for_message)
+        
+        await callback.message.answer("Отправьте сообщение")
+        await callback.answer()
+    except Exception as e:
+        logging.error(f"Ошибка в обработке callback: {e}")
+        await callback.answer("Произошла ошибка")
 
 @dp.message(F.text, Form.waiting_for_message)
 async def send_message(message: types.Message, state: FSMContext):
-    # Получаем сохраненного получателя из состояния
-    data = await state.get_data()
-    recipient = data.get('recipient')
+    try:
+        # Получаем сохраненного получателя из состояния
+        data = await state.get_data()
+        recipient = data.get('recipient')
+        persons = get_persons()
 
-    if recipient in persons:
-        try:
+        if recipient in persons:
             await bot.send_message(
                 chat_id=persons.get(recipient), 
                 text=f"✉Вам пришло сообщение: {message.text}" if recipient != "почему(группа класса)" else f"Кто-то отправил сообщение: {message.text}"
@@ -74,78 +88,90 @@ async def send_message(message: types.Message, state: FSMContext):
             await state.set_state(Form.waiting_for_recipient)
             await message.answer(
                 "Сообщение отправлено! Выберите нового получателя.", 
-                reply_markup=builder.as_markup()
+                reply_markup=create_keyboard()
             )
-        except Exception as e:
-            logging.error(f"Ошибка: {e}")
-            await message.answer("Произошла ошибка при отправке сообщения 😢")
-
+        else:
+            await message.answer("Ошибка: получатель не найден")
+    except Exception as e:
+        logging.error(f"Ошибка: {e}")
+        await message.answer("Произошла ошибка при отправке сообщения 😢")
 
 @dp.message(F.photo, Form.waiting_for_message)
 async def send_photo(message: types.Message, state: FSMContext):
-    data = await state.get_data()
-    recipient = data.get('recipient')
+    try:
+        data = await state.get_data()
+        recipient = data.get('recipient')
+        persons = get_persons()
 
-    if recipient in persons:
-        try:
+        if recipient in persons:
             photo = message.photo[-1]
-            await bot.send_photo(chat_id=persons.get(recipient), photo=photo.file_id, caption=f"Вам пришло анонимное фото: {message.caption}" if recipient != "почему(группа класса)" else f"Кто-то отправил фото: : {message.caption}")
+            await bot.send_photo(
+                chat_id=persons.get(recipient), 
+                photo=photo.file_id, 
+                caption=f"Вам пришло анонимное фото: {message.caption}" if recipient != "почему(группа класса)" else f"Кто-то отправил фото: {message.caption}"
+            )
             await state.set_state(Form.waiting_for_recipient)
             await message.answer(
                 "Сообщение отправлено! Выберите нового получателя.", 
-                reply_markup=builder.as_markup()
+                reply_markup=create_keyboard()
             )
-        except Exception as e:
-            logging.error(f"Ошибка: {e}")
-            await message.answer("Произошла ошибка при отправке сообщения 😢")
-
+        else:
+            await message.answer("Ошибка: получатель не найден")
+    except Exception as e:
+        logging.error(f"Ошибка: {e}")
+        await message.answer("Произошла ошибка при отправке сообщения 😢")
 
 @dp.message(F.video, Form.waiting_for_message)
 async def send_video(message: types.Message, state: FSMContext):
-    data = await state.get_data()
-    recipient = data.get('recipient')
+    try:
+        data = await state.get_data()
+        recipient = data.get('recipient')
+        persons = get_persons()
 
-    if recipient in persons:
-        try:
+        if recipient in persons:
             video = message.video
-            await bot.send_video(chat_id=persons.get(recipient), video=video.file_id, caption=f"Вам пришло анонимное видео: {message.caption}" if recipient != "почему(группа класса)" else f"Кто-то отправил видео: {message.caption}")
+            await bot.send_video(
+                chat_id=persons.get(recipient), 
+                video=video.file_id, 
+                caption=f"Вам пришло анонимное видео: {message.caption}" if recipient != "почему(группа класса)" else f"Кто-то отправил видео: {message.caption}"
+            )
             await state.set_state(Form.waiting_for_recipient)
             await message.answer(
                 "Сообщение отправлено! Выберите нового получателя.", 
-                reply_markup=builder.as_markup()
+                reply_markup=create_keyboard()
             )
-        except Exception as e:
-            logging.error(f"Ошибка: {e}")
-            await message.answer("Произошла ошибка при отправке сообщения 😢")
-
+        else:
+            await message.answer("Ошибка: получатель не найден")
+    except Exception as e:
+        logging.error(f"Ошибка: {e}")
+        await message.answer("Произошла ошибка при отправке сообщения 😢")
 
 async def on_startup(app):
-    # Автоматически определяем URL на Render
-    render_port = int(os.getenv('PORT', 10000))
-    service_name = os.getenv('RENDER_SERVICE_NAME', '')
-    
-    if service_name:
-        webhook_url = f"https://{service_name}.onrender.com/{os.getenv('WEBHOOK_PATH', '')}"
-    else:
-        # Локальная разработка
-        webhook_url = f"https://your-domain.com/{os.getenv('WEBHOOK_PATH', '')}"
-    
-    await bot.set_webhook(
-        url=webhook_url,
-        secret_token=os.getenv('WEBHOOK_SECRET', ''),
-        drop_pending_updates=True
-    )
-    logging.info(f"Webhook установлен на {webhook_url}")
-
+    try:
+        # Автоматически определяем URL на Render
+        service_name = os.getenv('RENDER_SERVICE_NAME', 'anonim-messages-tg-bot')
+        webhook_path = os.getenv('WEBHOOK_PATH', 'webhook')
+        
+        webhook_url = f"https://{service_name}.onrender.com/{webhook_path}"
+        
+        await bot.set_webhook(
+            url=webhook_url,
+            secret_token=os.getenv('WEBHOOK_SECRET', ''),
+            drop_pending_updates=True
+        )
+        logging.info(f"Webhook установлен на {webhook_url}")
+        logging.info(f"Persons: {get_persons()}")
+    except Exception as e:
+        logging.error(f"Ошибка при установке webhook: {e}")
 
 async def on_shutdown(app):
-    # Удаляем webhook при завершении
-    await bot.delete_webhook()
-    logging.info("Webhook удален")
-
+    try:
+        await bot.delete_webhook()
+        logging.info("Webhook удален")
+    except Exception as e:
+        logging.error(f"Ошибка при удалении webhook: {e}")
 
 async def handle_webhook(request):
-    # Обработка входящих обновлений
     try:
         data = await request.json()
         update = types.Update(**data)
@@ -155,16 +181,15 @@ async def handle_webhook(request):
         logging.error(f"Ошибка обработки webhook: {e}")
         return web.Response(status=400, text="Error")
 
-
 async def health_check(request):
     return web.Response(text="Bot is running!")
-
 
 async def create_app():
     app = web.Application()
     
     # Регистрируем обработчики
-    app.router.add_post(f'/{os.getenv("WEBHOOK_PATH", "")}', handle_webhook)
+    webhook_path = os.getenv('WEBHOOK_PATH', 'webhook')
+    app.router.add_post(f'/{webhook_path}', handle_webhook)
     app.router.add_get('/health', health_check)
     
     # Регистрируем startup/shutdown обработчики
@@ -173,11 +198,10 @@ async def create_app():
     
     return app
 
-
 if __name__ == "__main__":
     # Запускаем aiohttp сервер
     web.run_app(
         create_app(),
         host=os.getenv('HOST', '0.0.0.0'),
-        port=int(os.getenv('PORT', 8080))
+        port=int(os.getenv('PORT', 10000))  # Для Render используем порт 10000
     )
