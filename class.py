@@ -10,7 +10,6 @@ import asyncio
 import os
 from dotenv import load_dotenv
 import json
-#web из aiohttp для хостинга
 from aiohttp import web
 
 load_dotenv()
@@ -26,7 +25,6 @@ persons_str = os.getenv("PERSONS")
 if persons_str:
     persons = json.loads(persons_str)
 
-
 for i in persons.keys():
     builder.button(text=i.capitalize(), callback_data=i)
 
@@ -35,7 +33,7 @@ builder.adjust(3)
 # Определяем состояния
 class Form(StatesGroup):
     waiting_for_recipient = State()  # Ожидаем выбора получателя
-    waiting_for_message = State()    # Ожидаем сообщение для отправк=
+    waiting_for_message = State()    # Ожидаем сообщение для отправки
 
 
 @dp.message(CommandStart())
@@ -75,7 +73,7 @@ async def send_message(message: types.Message, state: FSMContext):
 
             await state.set_state(Form.waiting_for_recipient)
             await message.answer(
-                "Сообщение отправлено! Выберите нового получателя или отправьте еще одно сообщение тому же.", 
+                "Сообщение отправлено! Выберите нового получателя.", 
                 reply_markup=builder.as_markup()
             )
         except Exception as e:
@@ -94,7 +92,7 @@ async def send_photo(message: types.Message, state: FSMContext):
             await bot.send_photo(chat_id=persons.get(recipient), photo=photo.file_id, caption=f"Вам пришло анонимное фото: {message.caption}" if recipient != "почему(группа класса)" else f"Кто-то отправил фото: : {message.caption}")
             await state.set_state(Form.waiting_for_recipient)
             await message.answer(
-                "Сообщение отправлено! Выберите нового получателя или отправьте еще одно сообщение тому же.", 
+                "Сообщение отправлено! Выберите нового получателя.", 
                 reply_markup=builder.as_markup()
             )
         except Exception as e:
@@ -113,7 +111,7 @@ async def send_video(message: types.Message, state: FSMContext):
             await bot.send_video(chat_id=persons.get(recipient), video=video.file_id, caption=f"Вам пришло анонимное видео: {message.caption}" if recipient != "почему(группа класса)" else f"Кто-то отправил видео: {message.caption}")
             await state.set_state(Form.waiting_for_recipient)
             await message.answer(
-                "Сообщение отправлено! Выберите нового получателя или отправьте еще одно сообщение тому же.", 
+                "Сообщение отправлено! Выберите нового получателя.", 
                 reply_markup=builder.as_markup()
             )
         except Exception as e:
@@ -121,25 +119,65 @@ async def send_video(message: types.Message, state: FSMContext):
             await message.answer("Произошла ошибка при отправке сообщения 😢")
 
 
-async def main():
-    await dp.start_polling(bot)
+async def on_startup(app):
+    # Автоматически определяем URL на Render
+    render_port = int(os.getenv('PORT', 10000))
+    service_name = os.getenv('RENDER_SERVICE_NAME', '')
+    
+    if service_name:
+        webhook_url = f"https://{service_name}.onrender.com/{os.getenv('WEBHOOK_PATH', '')}"
+    else:
+        # Локальная разработка
+        webhook_url = f"https://your-domain.com/{os.getenv('WEBHOOK_PATH', '')}"
+    
+    await bot.set_webhook(
+        url=webhook_url,
+        secret_token=os.getenv('WEBHOOK_SECRET', ''),
+        drop_pending_updates=True
+    )
+    logging.info(f"Webhook установлен на {webhook_url}")
 
 
-#Для хостинга
+async def on_shutdown(app):
+    # Удаляем webhook при завершении
+    await bot.delete_webhook()
+    logging.info("Webhook удален")
+
+
+async def handle_webhook(request):
+    # Обработка входящих обновлений
+    try:
+        data = await request.json()
+        update = types.Update(**data)
+        await dp.feed_update(bot, update)
+        return web.Response(text="OK")
+    except Exception as e:
+        logging.error(f"Ошибка обработки webhook: {e}")
+        return web.Response(status=400, text="Error")
+
+
 async def health_check(request):
     return web.Response(text="Bot is running!")
 
 
-async def start_web_server():
+async def create_app():
     app = web.Application()
+    
+    # Регистрируем обработчики
+    app.router.add_post(f'/{os.getenv("WEBHOOK_PATH", "")}', handle_webhook)
     app.router.add_get('/health', health_check)
-    runner = web.AppRunner(app)
-    await runner.setup()
-    site = web.TCPSite(runner, '0.0.0.0', 8080)
-    await site.start()
+    
+    # Регистрируем startup/shutdown обработчики
+    app.on_startup.append(on_startup)
+    app.on_shutdown.append(on_shutdown)
+    
+    return app
 
 
 if __name__ == "__main__":
-    loop = asyncio.get_event_loop()
-    loop.create_task(start_web_server())
-    loop.run_until_complete(main())
+    # Запускаем aiohttp сервер
+    web.run_app(
+        create_app(),
+        host=os.getenv('HOST', '0.0.0.0'),
+        port=int(os.getenv('PORT', 8080))
+    )
