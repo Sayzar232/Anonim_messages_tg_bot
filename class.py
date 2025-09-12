@@ -19,6 +19,8 @@ logging.basicConfig(level=logging.INFO)
 bot = Bot(token=os.getenv("TOKEN"))
 dp = Dispatcher()
 
+ALLOWED_UPDATES = ["message", "callback_query"]
+
 # Переносим инициализацию persons в отдельную функцию
 def get_persons():
     persons_str = os.getenv("PERSONS")
@@ -157,7 +159,8 @@ async def on_startup(app):
         await bot.set_webhook(
             url=webhook_url,
             secret_token=os.getenv('WEBHOOK_SECRET', ''),
-            drop_pending_updates=True
+            drop_pending_updates=True,
+            allowed_updates=ALLOWED_UPDATES
         )
         logging.info(f"Webhook установлен на {webhook_url}")
         logging.info(f"Persons: {get_persons()}")
