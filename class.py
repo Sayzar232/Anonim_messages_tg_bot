@@ -198,10 +198,32 @@ async def create_app():
     
     return app
 
-if __name__ == "__main__":
-    # Запускаем aiohttp сервер
-    web.run_app(
-        create_app(),
+async def main():
+    """Основная функция запуска"""
+    app = await create_app()
+    
+    # Создаем runner для правильного управления жизненным циклом
+    runner = web.AppRunner(app)
+    await runner.setup()
+    
+    # Настраиваем сайт
+    site = web.TCPSite(
+        runner, 
         host=os.getenv('HOST', '0.0.0.0'),
-        port=int(os.getenv('PORT', 10000))  # Для Render используем порт 10000
+        port=int(os.getenv('PORT', 10000))
     )
+    
+    await site.start()
+    print(f"Сервер запущен на порту {os.getenv('PORT', 10000)}")
+    
+    # Бесконечный цикл чтобы сервер не завершался
+    try:
+        await asyncio.Future()  # Бесконечное ожидание
+    except KeyboardInterrupt:
+        pass
+    finally:
+        await runner.cleanup()
+
+if __name__ == "__main__":
+    # Запускаем сервер
+    asyncio.run(main())
